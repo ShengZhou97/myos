@@ -1,0 +1,88 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f9f8; --panel: #ffffff; --text: #1c2624; --muted: #586662;
+  --line: #d5deda; --accent: #0b6e5b; --soft: #dff0eb; --hot: #fff0cf;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121817; --panel: #1a2321; --text: #e3eae7; --muted: #9dada8;
+    --line: #31403c; --accent: #62cdb4; --soft: #1c3a33; --hot: #41351a;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.8 "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  display: grid; grid-template-columns: 250px minmax(0, 1fr);
+}
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; background: var(--panel); padding: 8px; z-index: 2; }
+
+nav {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  padding: 24px 16px; border-right: 1px solid var(--line); background: var(--panel);
+}
+nav a {
+  display: block; padding: 4px 10px; border-radius: 6px;
+  color: var(--text); text-decoration: none; font-size: 15px;
+}
+nav a:hover { background: var(--bg); }
+nav a[aria-current] { background: var(--soft); color: var(--accent); font-weight: 600; }
+nav .brand { font-weight: 700; font-size: 17px; }
+.navhead { margin: 18px 10px 4px; font-size: 13px; color: var(--muted); }
+
+main { max-width: 820px; width: 100%; padding: 48px 40px 120px; }
+h1 { font-size: 34px; line-height: 1.3; margin: 0 0 12px; text-wrap: balance; }
+h2 { font-size: 25px; line-height: 1.4; margin: 0 0 14px; }
+h3 { font-size: 18px; margin: 26px 0 8px; }
+section { margin-top: 64px; }
+.lead { font-size: 19px; color: var(--muted); margin: 0 0 20px; }
+.now, .note { background: var(--soft); padding: 12px 16px; border-radius: 8px; }
+.goal { font-weight: 600; }
+.tag {
+  font-size: 13px; font-weight: 600; vertical-align: middle; margin-left: 6px;
+  padding: 2px 10px; border-radius: 99px; background: var(--accent); color: var(--bg);
+}
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 16px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-size: 14px; }
+.hot td { background: var(--hot); }
+
+dt { font-weight: 600; margin-top: 10px; }
+dd { margin: 0; }
+code, pre { font-family: Consolas, "Cascadia Mono", Menlo, "Microsoft YaHei", monospace; }
+code { font-size: .92em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+pre {
+  overflow-x: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 14px 16px; font-size: 14px; line-height: 1.6;
+}
+
+.layers { display: grid; gap: 6px; margin: 18px 0; }
+.ring { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.layer { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+.layer small { display: block; font-weight: 400; font-size: 15px; color: var(--muted); }
+.kernel { background: var(--soft); border-color: var(--accent); }
+.kernel small { color: var(--text); }
+.hw { border-style: dashed; }
+.gate { text-align: center; padding: 6px; border-block: 2px solid var(--accent); color: var(--accent); font-weight: 600; font-size: 15px; }
+
+article { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 24px; }
+time { color: var(--muted); font-weight: 400; margin-right: 8px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 800px) {
+  body { display: block; }
+  nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 16px; }
+  nav a { display: inline-block; }
+  nav .brand { display: block; }
+  .navhead { margin: 10px 10px 0; }
+  main { padding: 28px 18px 80px; }
+  h1 { font-size: 27px; }
+  section { margin-top: 48px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media print { nav { display: none; } body { display: block; } }

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从 MCU 到自己的操作系统</title>
+<meta name="description" content="一个光电系本科生从 MCU 出发，从零写操作系统的学习笔记。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<nav id="nav" aria-label="目录">
+  <a class="brand" href="#top">myos 学习笔记</a>
+  <p class="navhead">基础</p>
+  <a href="#why">为什么做这件事</a>
+  <a href="#mcu">从 MCU 到电脑</a>
+  <a href="#structure">操作系统怎么组织</a>
+  <a href="#printf">一次 printf 的旅程</a>
+  <p class="navhead">路线</p>
+  <a href="#roadmap">总览与工具</a>
+  <a href="#s1">1 启动</a>
+  <a href="#s2">2 中断</a>
+  <a href="#s3">3 内存</a>
+  <a href="#s4">4 多任务</a>
+  <a href="#s5">5 用户态</a>
+  <a href="#s6">6 文件系统和 Shell</a>
+  <a href="#s7">7 上真机</a>
+  <p class="navhead">记录</p>
+  <a href="#log">对话记录</a>
+  <a href="#glossary">术语表</a>
+  <a href="#refs">参考资料</a>
+</nav>
+
+<main id="main">
+<header id="top">
+  <h1>从 MCU 到自己的操作系统</h1>
+  <p class="lead">目标：写一个能启动、能运行程序、有命令行的小系统，弄明白电脑从上电到运行程序的每一步。</p>
+  <p class="now"><b>当前进度：</b>准备阶段。还没有写内核代码，下一步是搭建开发环境，完成<a href="#s1">第 1 步：启动</a>。</p>
+</header>
+
+<section id="why">
+  <h2>为什么做这件事</h2>
+  <p>学过很多 MCU 之后，会发现电脑才是最强的“MCU”。它同样可以从零裸机编程：开机后 CPU 也是从固定地址取第一条指令，外设也靠读写寄存器控制。平时感觉做不到，是因为操作系统已经占住了硬件。</p>
+  <p>自己写的系统替代不了 Windows：现代显卡、Wi-Fi 等驱动极其复杂，个人很难写全。这个项目的价值在于真正理解电脑。</p>
+</section>
+
+<section id="mcu">
+  <h2>从 MCU 到电脑</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>MCU 里熟悉的</th><th>电脑里对应的</th><th>在哪一步学</th></tr></thead>
+    <tbody>
+      <tr><td>启动文件、Bootloader</td><td>UEFI 固件 → 引导程序 → 内核</td><td><a href="#s1">1 启动</a></td></tr>
+      <tr><td>写 GPIO/UART 寄存器</td><td>MMIO、端口 I/O、PCIe 设备</td><td><a href="#s1">1 启动</a></td></tr>
+      <tr><td>NVIC 和中断向量表</td><td>APIC 和 IDT</td><td><a href="#s2">2 中断</a></td></tr>
+      <tr><td>SysTick</td><td>APIC Timer / HPET</td><td><a href="#s2">2 中断</a></td></tr>
+      <tr class="hot"><td>直接访问物理地址</td><td>虚拟内存（MMU 分页）</td><td><a href="#s3">3 内存</a></td></tr>
+      <tr><td>FreeRTOS 任务切换</td><td>进程/线程调度</td><td><a href="#s4">4 多任务</a></td></tr>
+      <tr class="hot"><td>程序什么都能做</td><td>内核态/用户态隔离</td><td><a href="#s5">5 用户态</a></td></tr>
+      <tr><td>Flash 里的固定程序</td><td>从文件系统加载程序</td><td><a href="#s6">6 文件系统</a></td></tr>
+    </tbody>
+  </table></div>
+  <p>标色的两行是多数 MCU 上没有的，也是最需要花时间学的。</p>
+</section>
+
+<section id="structure">
+  <h2>操作系统怎么组织</h2>
+  <div class="layers" role="img" aria-label="从上到下：应用程序、系统库在用户态；经过系统调用进入内核态，内核包含调度、内存、文件系统、网络和驱动；最下面是硬件。">
+    <div class="ring">用户态：权限受限</div>
+    <div class="layer">应用程序<small>浏览器、游戏、终端</small></div>
+    <div class="layer">系统库<small>libc、Win32 API</small></div>
+    <div class="gate">系统调用：进入内核的受控入口</div>
+    <div class="ring">内核态：完全控制硬件</div>
+    <div class="layer kernel">内核<small>进程调度 · 内存管理 · 文件系统 · 网络 · 设备驱动</small></div>
+    <div class="layer hw">硬件<small>CPU、内存、磁盘、键盘、显卡</small></div>
+  </div>
+  <h3>内核主要做三件事</h3>
+  <dl>
+    <dt>抽象</dt><dd>程序只管“打开文件”，不用关心是哪种硬盘。</dd>
+    <dt>分配</dt><dd>让很多程序共享 CPU 和内存。</dd>
+    <dt>隔离</dt><dd>一个程序崩溃，不会拖垮整台电脑。</dd>
+  </dl>
+  <h3>内核的几种组织方式</h3>
+  <dl>
+    <dt>宏内核</dt><dd>驱动、文件系统大多在内核里，互相直接调用函数。简单、快，但一个驱动出错可能让整个系统崩溃。例子：Linux。</dd>
+    <dt>微内核</dt><dd>内核只留最基本的功能，驱动和文件系统作为普通进程运行，靠消息通信。隔离好，但设计更复杂。例子：QNX、seL4。</dd>
+    <dt>混合内核</dt><dd>结构上借鉴微内核，但主要服务仍在内核态。例子：Windows NT。</dd>
+  </dl>
+  <p class="note"><b>我们的选择：</b>简单的宏内核，最容易看懂，也最容易调试。</p>
+</section>
+
+<section id="printf">
+  <h2>一次 printf 的旅程</h2>
+  <p>MCU 上的 <code>printf</code> 往往直接写 UART 寄存器。在电脑上，普通程序不能碰硬件，要请内核代劳。以 Linux 为例：</p>
+  <ol>
+    <li>程序调用 C 库的 <code>printf("hi\n")</code>，库把内容格式化好，放进缓冲区。</li>
+    <li>C 库发起 <code>write</code> 系统调用。</li>
+    <li>CPU 执行 <code>syscall</code> 指令，从用户态切到内核态。</li>
+    <li>内核检查参数，找到输出对应的终端，把数据交给它。</li>
+    <li>内核返回用户态，程序继续运行。</li>
+  </ol>
+  <p>第 3 步很像 Cortex-M 的 <code>SVC</code> 指令：程序主动触发，进入特权代码。</p>
+</section>
+
+<section id="roadmap">
+  <h2>路线总览与工具</h2>
+  <p>一共 7 步。前 6 步都在虚拟机里做，写崩了重启虚拟机就行，不会伤到 Windows。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>选择</th><th>作用</th><th>为什么选它</th></tr></thead>
+    <tbody>
+      <tr><td>C + 少量汇编</td><td>编写内核</td><td>和 MCU 开发最接近</td></tr>
+      <tr><td>x86-64</td><td>目标 CPU 架构</td><td>最后能在自己的电脑上启动</td></tr>
+      <tr><td>Limine</td><td>引导程序，把内核装进内存</td><td>省去繁琐的历史包袱，早点写到内核</td></tr>
+      <tr><td>QEMU</td><td>虚拟机</td><td>安全，还能配合 GDB 单步调试</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="s1" class="step">
+  <h2>1 启动 <span class="tag">下一步</span></h2>
+  <p class="goal">目标：屏幕上显示 <code>Hello from my OS!</code>，相当于点亮第一颗 LED。</p>
+  <p>Cortex-M 上电后从向量表取栈顶和复位地址，然后进入 <code>Reset_Handler</code>。电脑多了几层：</p>
+  <ol>
+    <li>CPU 上电，从固定的复位地址开始执行主板上的固件。</li>
+    <li>UEFI 固件初始化内存等硬件，从磁盘找到引导程序。</li>
+    <li>引导程序 Limine 把内核文件读进内存，准备好屏幕缓冲区等信息。</li>
+    <li>跳到内核入口函数，从这里开始就是我们的代码。</li>
+  </ol>
+  <p>屏幕可以看成一大块内存（framebuffer）：往某个地址写颜色值，对应的像素就变色。显示文字，就是按字模一个点一个点地画。</p>
+  <p><b>要弄懂的：</b>链接脚本、内核入口、framebuffer、串口输出。</p>
+</section>
+
+<section id="s2" class="step">
+  <h2>2 中断</h2>
+  <p class="goal">目标：定时器能计数，按键盘能在屏幕上看到字符，出错时能打印原因。</p>
+  <p>中断向量表在 x86 上叫 <b>IDT</b>，有 256 项，前 32 项留给 CPU 异常，例如除零和缺页。外部中断由 <b>APIC</b> 分发，角色类似 NVIC。</p>
+  <p>和 Cortex-M 的一个重要区别：Cortex-M 硬件会自动保存一部分通用寄存器，所以中断函数可以直接用 C 写；x86-64 硬件不保存通用寄存器，需要自己用汇编保存和恢复。</p>
+  <p><b>要弄懂的：</b>GDT、IDT、异常、APIC、键盘扫描码。</p>
+</section>
+
+<section id="s3" class="step">
+  <h2>3 内存</h2>
+  <p class="goal">目标：能分配物理页、建立页表，并实现自己的 <code>malloc</code>。</p>
+  <p>MCU 里指针的值通常就是物理地址。电脑里程序用的是<b>虚拟地址</b>，由 MMU 查<b>页表</b>翻译成物理地址，基本单位是 4 KB 的页。所以两个程序可以用同一个地址，实际访问的却是不同的内存。</p>
+  <pre>虚拟地址 ──► MMU 查页表 ──► 物理地址
+                 │
+                 └─ 没有映射或没有权限 ──► 缺页异常，交给内核处理</pre>
+  <p><b>要弄懂的：</b>物理页分配器、四级页表、TLB、堆。</p>
+</section>
+
+<section id="s4" class="step">
+  <h2>4 多任务</h2>
+  <p class="goal">目标：几个任务轮流运行，看起来像同时进行。</p>
+  <p>原理和 FreeRTOS 一样：定时器中断到来，保存当前任务的寄存器，换到另一个任务的栈，再恢复它的寄存器。电脑上切换进程时，通常还要切换页表。</p>
+  <p><b>要弄懂的：</b>上下文切换、时间片轮转、锁、进程和线程的区别。</p>
+</section>
+
+<section id="s5" class="step">
+  <h2>5 用户态</h2>
+  <p class="goal">目标：运行一个独立的程序，它出错时内核仍然正常。</p>
+  <p>x86 用特权级区分权限：内核在 <b>Ring 0</b>，普通程序在 <b>Ring 3</b>。普通程序执行特权指令或访问内核内存，会触发异常。它想使用硬件，只能通过系统调用。</p>
+  <p><b>要弄懂的：</b>特权级、<code>syscall</code>/<code>sysret</code>、ELF 文件格式。</p>
+</section>
+
+<section id="s6" class="step">
+  <h2>6 文件系统和 Shell</h2>
+  <p class="goal">目标：输入命令，从磁盘找到程序并运行。</p>
+  <p>磁盘本身只是一排编了号的块。文件系统负责记录“哪个文件用了哪些块”。Shell 则是一个普通程序：读入一行命令，请内核加载对应的程序，等它结束，再读下一行。</p>
+  <p>做到这里，就有了一个真正能用的小系统。</p>
+  <p><b>要弄懂的：</b>块设备、FAT32 或内存文件系统、加载程序、Shell 循环。</p>
+</section>
+
+<section id="s7" class="step">
+  <h2>7 上真机</h2>
+  <p class="goal">目标：用 U 盘在真正的电脑上启动自己的系统。</p>
+  <p class="note"><b>安全原则：</b>只从 U 盘启动，不动电脑硬盘。制作启动盘会清空 U 盘，要先备份。</p>
+  <p>真机和 QEMU 的差别会在这里暴露，例如键盘多半是 USB 的，驱动比 QEMU 里模拟的 PS/2 键盘复杂得多。</p>
+</section>
+
+<section id="log">
+  <h2>对话记录</h2>
+  <p>按时间整理每次聊了什么，新的在最上面。</p>
+  <!-- LOG: 新条目加在这一行下面 -->
+  <article>
+    <h3><time datetime="2026-12-29">2026-12-29</time> 建立学习网站</h3>
+    <p><b>问：</b>对话窗很难回看，能不能做成网页，把聊过的内容补充到对应的部分，并放到 GitHub 上？</p>
+    <p><b>做了什么：</b>建立这个网站和 <code>myos</code> 仓库。以后每学一步，就更新对应章节，并在这里加一条记录。</p>
+    <p><b>环境检查：</b>电脑上已有 Git 和 Python；还没有编译器、NASM、Make 和 QEMU；WSL 目前不能正常使用，需要修复或安装。</p>
+  </article>
+  <article>
+    <h3><time datetime="2026-12-29">2026-12-29</time> 操作系统是什么，怎么开始</h3>
+    <p><b>问：</b>我学过很多 MCU，觉得电脑才是最牛的 MCU。现在的操作系统是怎么组织、怎么做的？能不能带我做一个自己的？</p>
+    <p><b>结论：</b></p>
+    <ul>
+      <li>电脑也能裸机编程，MCU 的知识可以<a href="#mcu">一一对应过来</a>。</li>
+      <li>系统分为<a href="#structure">用户态、内核和硬件</a>，内核负责抽象、分配和隔离。</li>
+      <li>确定了 <a href="#roadmap">7 步路线</a>和工具：C、x86-64、Limine、QEMU。</li>
+    </ul>
+    <p><b>待回答：</b>用过哪些 MCU？有没有写过 FreeRTOS 或汇编？</p>
+  </article>
+</section>
+
+<section id="glossary">
+  <h2>术语表</h2>
+  <dl>
+    <dt>APIC</dt><dd>x86 的中断控制器，角色类似 NVIC。</dd>
+    <dt>ELF</dt><dd>一种可执行文件格式。MCU 编译出来的 <code>.elf</code> 或 <code>.axf</code> 就是它。</dd>
+    <dt>Framebuffer</dt><dd>映射到屏幕像素的一块内存。</dd>
+    <dt>GDT</dt><dd>全局描述符表，在 x86-64 上主要用来区分内核和用户代码段。</dd>
+    <dt>IDT</dt><dd>中断描述符表，也就是 x86 的中断向量表。</dd>
+    <dt>MMIO</dt><dd>内存映射 I/O：像读写内存一样读写外设寄存器，MCU 上最常见的方式。</dd>
+    <dt>MMU</dt><dd>把虚拟地址翻译成物理地址的硬件。</dd>
+    <dt>端口 I/O</dt><dd>x86 特有的另一套外设地址空间，用 <code>in</code>/<code>out</code> 指令访问。</dd>
+    <dt>系统调用</dt><dd>用户程序请求内核服务的入口。</dd>
+    <dt>TLB</dt><dd>缓存页表翻译结果的硬件，避免每次访问内存都查页表。</dd>
+    <dt>UEFI</dt><dd>现代电脑主板上的固件，取代了传统 BIOS。</dd>
+  </dl>
+</section>
+
+<section id="refs">
+  <h2>参考资料</h2>
+  <ul>
+    <li><a href="https://pages.cs.wisc.edu/~remzi/OSTEP/">OSTEP</a>：免费教材，讲原理，适合系统地读。</li>
+    <li><a href="https://wiki.osdev.org/">OSDev Wiki</a>：查 x86 硬件细节。</li>
+    <li><a href="https://github.com/mit-pdos/xv6-riscv">xv6</a>：MIT 的教学系统，代码短，适合对照阅读。它现在用的是 RISC-V，和我们的 x86-64 在硬件细节上不同。</li>
+  </ul>
+</section>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>
