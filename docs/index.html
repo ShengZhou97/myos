@@ -35,7 +35,7 @@
 <header id="top">
   <h1>从 MCU 到自己的操作系统</h1>
   <p class="lead">目标：写一个能启动、能运行程序、有命令行的小系统，弄明白电脑从上电到运行程序的每一步。</p>
-  <p class="now"><b>当前进度：</b>开发环境已经搭好。还没有写内核代码，下一步是<a href="#s1">第 1 步：启动</a>。</p>
+  <p class="now"><b>当前进度：</b>第 1 步进行中。<a href="#l1">第 1 课</a>的 512 字节启动程序已经能显示文字，接下来用 Limine 启动 64 位 C 内核。</p>
 </header>
 
 <section id="why">
@@ -128,7 +128,7 @@
 </section>
 
 <section id="s1" class="step">
-  <h2>1 启动 <span class="tag">下一步</span></h2>
+  <h2>1 启动 <span class="tag">进行中</span></h2>
   <p class="goal">目标：屏幕上显示 <code>Hello from my OS!</code>，相当于点亮第一颗 LED。</p>
   <p>Cortex-M 上电后从向量表取栈顶和复位地址，然后进入 <code>Reset_Handler</code>。电脑多了几层：</p>
   <ol>
@@ -139,6 +139,61 @@
   </ol>
   <p>屏幕可以看成一大块内存（framebuffer）：往某个地址写颜色值，对应的像素就变色。显示文字，就是按字模一个点一个点地画。</p>
   <p><b>要弄懂的：</b>链接脚本、内核入口、framebuffer、串口输出。</p>
+
+  <h3 id="l1">第 1 课：512 字节的启动程序</h3>
+  <p>先不用任何引导程序，写一个最小的、没有操作系统的程序。它走的是传统 BIOS 启动方式，比 UEFI 简单得多，适合看清“上电后发生了什么”。</p>
+  <img src="boot-hello.png" width="720" height="400" alt="QEMU 屏幕截图，最后一行显示 Hello from my OS!">
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>STM32</th><th>传统 BIOS 电脑</th></tr></thead>
+    <tbody>
+      <tr><td>第一件事</td><td>硬件从向量表第 1 项取栈顶，第 2 项取复位地址</td><td>CPU 从固定地址开始执行 BIOS</td></tr>
+      <tr><td>我们的代码在哪</td><td>Flash，通常从 0x08000000 开始</td><td>磁盘的前 512 字节</td></tr>
+      <tr><td>怎么开始执行</td><td>直接跳到 <code>Reset_Handler</code></td><td>BIOS 把它读到内存 0x7C00，再跳过去</td></tr>
+      <tr><td>栈由谁设置</td><td>硬件自动加载</td><td>我们自己写 <code>mov sp, 0x7C00</code></td></tr>
+      <tr><td>怎么认出程序</td><td>不检查，直接执行</td><td>检查最后 2 字节是不是 0xAA55</td></tr>
+    </tbody>
+  </table></div>
+  <p>核心代码：</p>
+  <pre>    xor ax, ax          ; ax = 0（自己和自己异或）
+    mov ds, ax          ; 数据段从 0 开始
+    mov ss, ax          ; 栈段从 0 开始
+    mov sp, 0x7C00      ; 栈顶放在代码下面，向低地址增长
+    cld                 ; 让 lodsb 每次向后移动
+
+    mov si, message     ; si 指向字符串，相当于 C 的 char *p = message
+
+print:
+    lodsb               ; al = *p++
+    test al, al         ; 读到结尾的 0 了吗？
+    jz halt             ; 是，结束
+    mov ah, 0x0E        ; BIOS 功能号：在屏幕上显示一个字符
+    mov bx, 0x0007      ; 第 0 页，浅灰色
+    int 0x10            ; 请 BIOS 执行，像 STM32 的 SVC
+    jmp print           ; 继续下一个字符
+
+halt:
+    cli                 ; 关中断
+.loop:
+    hlt                 ; 让 CPU 休眠，像 STM32 的 WFI
+    jmp .loop           ; 相当于 while (1);</pre>
+  <p>完整文件：<a href="https://github.com/ShengZhou97/myos/blob/main/01-bootsector/boot.asm">01-bootsector/boot.asm</a>。</p>
+  <h4>用到的寄存器和指令</h4>
+  <dl>
+    <dt><code>ax</code>、<code>al</code>、<code>ah</code></dt><dd><code>ax</code> 有 16 位，<code>al</code> 是低 8 位，<code>ah</code> 是高 8 位。</dd>
+    <dt><code>mov a, b</code></dt><dd>把 b 的值放进 a，相当于 C 的 <code>a = b</code>。</dd>
+    <dt><code>lodsb</code></dt><dd>从 <code>si</code> 指向的地址读 1 字节到 <code>al</code>，然后 <code>si</code> 加 1。</dd>
+    <dt><code>test al, al</code> 和 <code>jz</code></dt><dd>判断 <code>al</code> 是否为 0，是就跳转。</dd>
+    <dt><code>int 0x10</code></dt><dd>主动触发中断，请 BIOS 显示字符，类似 STM32 的 <code>SVC</code>。</dd>
+    <dt><code>hlt</code></dt><dd>让 CPU 休眠到下一次中断，类似 STM32 的 <code>WFI</code>。</dd>
+  </dl>
+  <h4>自己运行</h4>
+  <pre>wsl -d Ubuntu-24.04 --cd /mnt/c/Users/你的用户名/myos/01-bootsector make run</pre>
+  <h4>练习</h4>
+  <ol>
+    <li>把显示的文字改成你的名字，重新运行。</li>
+    <li>把 <code>0xAA55</code> 改成 <code>0x0000</code>，猜猜会怎样，再运行验证。</li>
+    <li>删掉字符串末尾的 <code>, 0</code>，想一想程序会在哪里停下来。</li>
+  </ol>
 </section>
 
 <section id="s2" class="step">
@@ -192,6 +247,12 @@
   <h2>对话记录</h2>
   <p>按时间整理每次聊了什么，新的在最上面。</p>
   <!-- LOG: 新条目加在这一行下面 -->
+  <article>
+    <h3><time datetime="2026-12-30">2026-12-30</time> 第 1 课：屏幕上的第一行字</h3>
+    <p><b>做了什么：</b>写出 512 字节的启动程序，在 QEMU 里显示 <code>Hello from my OS!</code>。详见<a href="#l1">第 1 课</a>。</p>
+    <p><b>思考题答案：</b>STM32 上电后，硬件先从向量表取出栈顶地址，再取出复位地址，然后跳到 <code>Reset_Handler</code>。电脑则先运行主板固件，由固件把我们的程序读进内存。</p>
+    <p><b>下一课：</b>换成 Limine 引导，进入 64 位模式，用 C 写内核。</p>
+  </article>
   <article>
     <h3><time datetime="2026-12-30">2026-12-30</time> 搭好开发环境</h3>
     <p><b>做了什么：</b>安装 WSL、Ubuntu 24.04 和<a href="#env">开发工具</a>，并用一个 512 字节的测试程序验证：QEMU 成功启动它，输出 <code>BOOT OK</code>。</p>
